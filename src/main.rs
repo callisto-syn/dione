@@ -186,6 +186,7 @@ async fn main() -> Result<()> {
         mode: cli.mode,
         codex_queue,
         codex_thread_binding,
+        event_tx: Some(event_tx.clone()),
     };
 
     // Spawn the tracing-channel forwarder: converts tracing events into NotificationEvents.

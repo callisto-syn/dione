@@ -58,18 +58,23 @@ pub struct DioneServer {
     pub mode: TransportMode,
     pub codex_queue: Option<CodexEventQueue>,
     pub codex_thread_binding: Option<watch::Sender<Option<crate::codex::CodexThreadId>>>,
+    /// Event channel for injecting synthetic notifications from MCP tools
+    /// (e.g. self-reaction events from the contradictionary celebrate action).
+    pub event_tx: Option<mpsc::Sender<NotificationEvent>>,
 }
 
 // ── Context factory methods ───────────────────────────────────────────────────
 
 impl DioneServer {
     pub(crate) fn messaging_ctx(&self, config: Arc<crate::config::LoadedConfig>) -> MessagingCtx {
-        MessagingCtx::new(
+        let mut ctx = MessagingCtx::new(
             self.http.clone(),
             self.state.clone(),
             config,
             self.state_dir.clone(),
-        )
+        );
+        ctx.event_tx = self.event_tx.clone();
+        ctx
     }
 
     pub(crate) fn introspection_ctx(
@@ -598,6 +603,7 @@ mod tests {
             mode: TransportMode::ClaudeCode,
             codex_queue: None,
             codex_thread_binding: None,
+            event_tx: None,
         };
 
         let context = server.messaging_ctx(Arc::new(LoadedConfig::from_raw(Config::default())));
@@ -690,6 +696,7 @@ mod tests {
             user: "u".into(),
             user_id: UserId::new(1),
             emoji: "👍".into(),
+            self_react: false,
         };
         assert_eq!(extract_delay_ms(&event, &config), 200);
     }

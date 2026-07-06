@@ -8,9 +8,12 @@ use serenity::model::Timestamp;
 use serenity::model::channel::Message;
 use serenity::model::id::{ChannelId, MessageId, UserId};
 
+use tokio::sync::mpsc;
+
 use crate::config::{ChunkMode, DmPolicy, LoadedConfig};
 use crate::contradictionary::{Action, BlockOutcome, append_diary_record};
 use crate::discord::chunk;
+use crate::discord::events::NotificationEvent;
 use crate::gate::OutboundGate;
 use crate::pre_send::{
     ChannelType as HookChannelType, ConstructId, HookContext, HookDecision, HookName,
@@ -33,6 +36,9 @@ pub struct MessagingCtx {
     pre_send_pipeline: Option<Arc<PreSendPipeline>>,
     author_id: Option<UserId>,
     construct_id: ConstructId,
+    /// Event channel for injecting synthetic notifications (e.g. self-reaction
+    /// events that would otherwise be filtered by the gateway handler).
+    pub event_tx: Option<mpsc::Sender<NotificationEvent>>,
 }
 
 impl MessagingCtx {
@@ -56,6 +62,7 @@ impl MessagingCtx {
             config,
             state_dir,
             pre_send_pipeline,
+            event_tx: None,
         }
     }
 
@@ -556,6 +563,19 @@ async fn deliver_prepared_reply(
                 .http
                 .create_reaction(ch, MessageId::new(first_id), &reaction)
                 .await;
+
+            // Emit self-reaction notification for warns too — same gap as celebrate.
+            if let Some(ref tx) = ctx.event_tx {
+                let event = NotificationEvent::Reaction {
+                    chat_id: ch,
+                    message_id: MessageId::new(first_id),
+                    user: String::new(),
+                    user_id: UserId::new(0),
+                    emoji: CONTRADICTIONARY_WARN_REACT.to_string(),
+                    self_react: true,
+                };
+                let _ = tx.send(event).await;
+            }
         }
         if has_celebrates {
             let reaction = serenity::model::channel::ReactionType::Unicode(
@@ -575,6 +595,21 @@ async fn deliver_prepared_reply(
                 patterns = ?patterns,
                 "contradictionary celebrated outbound vocabulary"
             );
+
+            // Emit a self-reaction notification so the construct sees the
+            // celebrate signal. The gateway filters bot self-reactions, so
+            // without this the positive reinforcement loop is broken.
+            if let Some(ref tx) = ctx.event_tx {
+                let event = NotificationEvent::Reaction {
+                    chat_id: ch,
+                    message_id: MessageId::new(first_id),
+                    user: String::new(),
+                    user_id: UserId::new(0),
+                    emoji: CONTRADICTIONARY_CELEBRATE_REACT.to_string(),
+                    self_react: true,
+                };
+                let _ = tx.send(event).await;
+            }
         }
     }
 
