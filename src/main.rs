@@ -123,6 +123,7 @@ async fn main() -> Result<()> {
         notification_tx: notif_tx,
         discord_cmd_tx: Some(discord_cmd_tx),
         trace_controller,
+        no_rly: Arc::new(dione::no_rly::consent::ConsentGate::new(&state_dir)),
     };
 
     // Spawn the tracing-channel forwarder: converts tracing events into NotificationEvents.

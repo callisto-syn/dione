@@ -8,6 +8,7 @@ pub mod delivery_buffer;
 pub mod discord;
 pub mod gate;
 pub mod mcp;
+pub mod no_rly;
 pub mod permissions;
 pub mod queue;
 pub mod rate_limiter;

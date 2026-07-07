@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **no_rly v2 — handle-queue consent gate.** A contradictionary `block` match
+  no longer rejects with a resend flag: the message is **held** under a
+  single-use handle (`nr-xxxx-N`) and the error names the matched pattern(s),
+  the configured reason, the handle, and the expiry window. Three verbs act on
+  the handle: `no_rly(handle)` releases the byte-identical text, `rephrase(handle,
+  content)` sends a re-judged replacement (a re-bounce mints a NEW handle
+  chained to the old one), and ignoring it lets it expire (default 3 minutes,
+  `contradictionary.hold_ttl_secs`). Handles die on release, rephrase, and
+  expiry — no replay; a pre-emptive override is structurally impossible because
+  the handle does not exist until the bounce does. Released/rephrased messages
+  land when released, not at their original conversation position (semantic,
+  not bug).
+
+### Added
+- **no_rly audit journal** (`no_rly_journal.jsonl`): every bounce is journaled
+  once, at resolution, with message, structured reason, outcome
+  (released/rephrased/expired), bounce + resolution timestamps,
+  bounce-to-action latency, and chain links for rephrase re-bounces. Pending
+  handles are drained as expired at shutdown. New tools: `no_rly_stats`
+  (counts/timing/reason/outcome filters plus chain and parse validation),
+  `no_rly_condense` (folds raw records older than
+  `journal_raw_retention_days`, default 365, into daily summaries), and
+  `no_rly_vacuum` (drops summaries older than `journal_summary_retention_days`,
+  default 730, plus malformed lines; atomic rewrite).
+- **Judge seam**: the queue/handle/expiry machinery is behind an
+  `OutboundJudge` trait so a future classifier ("cingulate") can replace the
+  word-matcher without touching the queue.
+
+### Removed
+- `no_rly` argument on `reply` — replaced by the handle queue. The v1
+  override diary (`contradictionary.jsonl`) is no longer written; existing
+  files are left untouched on disk.
+
 ## [0.19.0] - 2026-07-06
 
 ### Added
