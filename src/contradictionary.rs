@@ -8,7 +8,7 @@ use crate::timestamp::Timestamp;
 use crate::util::truncate_chars;
 
 /// Action to take when a pattern matches outbound text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     /// Send the message, self-react 🙊, log to ops.
@@ -280,34 +280,75 @@ impl Contradictionary {
     /// Decide what a block action should do for outbound `content` (already
     /// scanned into `hits`), given the caller's `no_rly` override flag.
     ///
-    /// - No block hit → [`BlockOutcome::Clear`]: send normally, write nothing.
+    /// - Nothing to record → [`BlockOutcome::Clear`]: send normally, write
+    ///   nothing.
+    /// - No block hit, but `log`/`celebrate` hits →
+    ///   [`BlockOutcome::Recorded`]: send normally and append the returned
+    ///   [`DiaryRecord`]s. These tiers never reject and never react here; the
+    ///   diary is where they land.
     /// - Block hit, `no_rly == false` → [`BlockOutcome::Rejected`]: an error
     ///   that names the matched pattern(s) inline, so the construct knows what
     ///   to override.
     /// - Block hit, `no_rly == true` → [`BlockOutcome::Overridden`]: a
     ///   consent-gated bypass. Send the message and append the returned
-    ///   [`DiaryRecord`] to the durable diary once the send commits.
+    ///   [`DiaryRecord`]s to the durable diary once the send commits.
     ///
-    /// `no_rly` on a message with no block hit is a no-op ([`BlockOutcome::Clear`]);
-    /// warn/log/celebrate hits are untouched here.
+    /// `no_rly` only gates the block tier: it never changes what the `log` and
+    /// `celebrate` tiers record. `warn` is a send-time react only and writes
+    /// nothing to the diary.
     pub fn evaluate_block(&self, hits: &[Hit], content: &str, no_rly: bool) -> BlockOutcome {
         let blocked: Vec<&str> = hits
             .iter()
             .filter(|h| h.action == Action::Block)
             .map(|h| h.pattern.as_str())
             .collect();
+        let quiet = Self::quiet_tier_records(hits, content);
         if blocked.is_empty() {
-            return BlockOutcome::Clear;
+            return if quiet.is_empty() {
+                BlockOutcome::Clear
+            } else {
+                BlockOutcome::Recorded(quiet)
+            };
         }
         let pattern = blocked.join(", ");
         if no_rly {
-            BlockOutcome::Overridden(DiaryRecord::override_now(&pattern, content))
+            let mut records = Vec::with_capacity(1 + quiet.len());
+            records.push(DiaryRecord::override_now(&pattern, content));
+            records.extend(quiet);
+            BlockOutcome::Overridden(records)
         } else {
             BlockOutcome::Rejected(format!(
                 "\u{26a0}\u{fe0f} blocked by contradictionary: {pattern} \
                  — resend with no_rly: true to override"
             ))
         }
+    }
+
+    /// One [`DiaryRecord`] per non-block tier present in `hits` — `log` first,
+    /// then `celebrate` — each naming that tier's comma-joined patterns, the
+    /// same way the block tier joins its own.
+    ///
+    /// These are the tiers that reach a construct only through the diary:
+    /// `celebrate` also self-reacts ✨ at send time, `log` is silent to the
+    /// room by design. Neither is a consent-gated override, so both carry
+    /// `override: false`.
+    fn quiet_tier_records(hits: &[Hit], content: &str) -> Vec<DiaryRecord> {
+        let joined = |action: Action| -> Option<String> {
+            let patterns: Vec<&str> = hits
+                .iter()
+                .filter(|h| h.action == action)
+                .map(|h| h.pattern.as_str())
+                .collect();
+            (!patterns.is_empty()).then(|| patterns.join(", "))
+        };
+        let mut records = Vec::new();
+        if let Some(pattern) = joined(Action::Log) {
+            records.push(DiaryRecord::log_now(&pattern, content));
+        }
+        if let Some(pattern) = joined(Action::Celebrate) {
+            records.push(DiaryRecord::celebrate_now(&pattern, content));
+        }
+        records
     }
 
     pub fn is_empty(&self) -> bool {
@@ -327,22 +368,29 @@ pub const DIARY_FILE_NAME: &str = "contradictionary.jsonl";
 /// See [`Contradictionary::evaluate_block`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockOutcome {
-    /// No block matched — send normally, write nothing to the diary.
+    /// Nothing the diary cares about matched — send normally, write nothing.
     Clear,
     /// A block matched and was not overridden — reject with this error message
     /// (it names the matched pattern(s) inline).
     Rejected(String),
     /// A block matched but the caller passed `no_rly: true` — send anyway and
-    /// append this record to the durable diary.
-    Overridden(DiaryRecord),
+    /// append these records to the durable diary. The first is the override
+    /// itself; any others are `log`/`celebrate` hits on the same text.
+    Overridden(Vec<DiaryRecord>),
+    /// No block matched, but the `log` and/or `celebrate` tiers did — send
+    /// normally and append these records. Never empty.
+    Recorded(Vec<DiaryRecord>),
 }
 
 /// One durable diary entry, serialized as a single JSON line (JSONL).
 ///
-/// The diary persists consent-gated block overrides (and, in future, the `log`
-/// action tier) to disk so the history survives process restarts and context
-/// clears — unlike `tracing`/stderr, which the harness captures but does not
-/// persist.
+/// The diary persists every action tier that has something to remember —
+/// consent-gated block overrides, `log` hits, and `celebrate` hits — to disk so
+/// the history survives process restarts and context clears, unlike
+/// `tracing`/stderr, which the harness captures but does not persist.
+///
+/// Each line self-identifies via [`DiaryRecord::action`], so a single sink stays
+/// partitionable: `jq 'select(.action == "celebrate")' contradictionary.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiaryRecord {
     /// When the entry was recorded. Serializes as an RFC 3339 string.
@@ -351,8 +399,12 @@ pub struct DiaryRecord {
     pub pattern: String,
     /// The outgoing message text (truncated to [`DIARY_MAX_MESSAGE_LEN`]).
     pub message: String,
-    /// Always true — this entry records a `no_rly` override of a block action.
-    /// Serialized as `override` for readability of the on-disk log.
+    /// Which action tier produced this line. Serializes lowercase (`"block"`,
+    /// `"log"`, `"celebrate"`).
+    pub action: Action,
+    /// True only for `no_rly` overrides of a block action — the one tier that
+    /// required consent. Serialized as `override` for readability of the
+    /// on-disk log.
     #[serde(rename = "override")]
     pub overridden: bool,
 }
@@ -361,11 +413,28 @@ impl DiaryRecord {
     /// Build an override record stamped at the current time. `pattern` is the
     /// matched block pattern(s); `message` is the outgoing text (truncated).
     pub fn override_now(pattern: &str, message: &str) -> Self {
+        Self::now(pattern, message, Action::Block, true)
+    }
+
+    /// Build a `log`-tier record stamped at the current time. The `log` tier
+    /// sends and records without reacting — the diary is its only trace.
+    pub fn log_now(pattern: &str, message: &str) -> Self {
+        Self::now(pattern, message, Action::Log, false)
+    }
+
+    /// Build a `celebrate`-tier record stamped at the current time. The ✨
+    /// self-react is ephemeral; this is the durable half.
+    pub fn celebrate_now(pattern: &str, message: &str) -> Self {
+        Self::now(pattern, message, Action::Celebrate, false)
+    }
+
+    fn now(pattern: &str, message: &str, action: Action, overridden: bool) -> Self {
         Self {
             timestamp: Utc::now().fixed_offset().into(),
             pattern: pattern.to_string(),
             message: truncate_chars(message, DIARY_MAX_MESSAGE_LEN),
-            overridden: true,
+            action,
+            overridden,
         }
     }
 }
@@ -378,8 +447,8 @@ impl DiaryRecord {
 /// durable sink for the diary — a real append-to-file write, not a `tracing`
 /// event — so records survive process restarts.
 ///
-/// Kept as a small reusable helper so the future `log` action tier can share
-/// the same sink.
+/// One sink for every tier: block overrides, `log` hits, and `celebrate` hits
+/// all land here, each line tagged with its [`DiaryRecord::action`].
 pub fn append_diary_record(dir: &Path, record: &DiaryRecord) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
@@ -595,10 +664,12 @@ reason = "the practice that keeps us awake"
         let c = Contradictionary::new(test_entries());
         let content = "this is confidential information";
         let hits = c.check(content);
-        let record = match c.evaluate_block(&hits, content, true) {
-            BlockOutcome::Overridden(record) => record,
+        let records = match c.evaluate_block(&hits, content, true) {
+            BlockOutcome::Overridden(records) => records,
             other => panic!("expected Overridden with no_rly, got {other:?}"),
         };
+        assert_eq!(records.len(), 1, "no other tier hit this message");
+        let record = records.into_iter().next().unwrap();
         assert_eq!(record.pattern, "confidential");
         assert!(record.overridden);
 
@@ -638,6 +709,163 @@ reason = "the practice that keeps us awake"
     }
 
     #[test]
+    fn celebrate_appends_to_the_same_jsonl_sink() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let record = DiaryRecord::celebrate_now("aww hell", "aww hell, that worked");
+        append_diary_record(dir.path(), &record).unwrap();
+
+        let contents = std::fs::read_to_string(dir.path().join(DIARY_FILE_NAME)).unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 1, "exactly one JSONL line expected");
+
+        let parsed: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(parsed["pattern"], "aww hell");
+        assert_eq!(parsed["message"], "aww hell, that worked");
+        assert_eq!(
+            parsed["action"], "celebrate",
+            "a celebration must be distinguishable from a block in the corpus"
+        );
+        assert_eq!(
+            parsed["override"], false,
+            "a celebration is not a consent-gated override"
+        );
+        assert!(
+            parsed["timestamp"].as_str().is_some_and(|t| !t.is_empty()),
+            "record must carry a non-empty timestamp"
+        );
+    }
+
+    #[test]
+    fn override_records_carry_the_block_action() {
+        let record = DiaryRecord::override_now("confidential", "leaked");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(
+            parsed["action"], "block",
+            "override records must name their tier so the corpus is filterable by action"
+        );
+        assert_eq!(parsed["override"], true);
+    }
+
+    #[test]
+    fn log_appends_to_the_same_jsonl_sink() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let record = DiaryRecord::log_now("I find myself", "I find myself agreeing");
+        append_diary_record(dir.path(), &record).unwrap();
+
+        let contents = std::fs::read_to_string(dir.path().join(DIARY_FILE_NAME)).unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 1, "exactly one JSONL line expected");
+
+        let parsed: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(parsed["pattern"], "I find myself");
+        assert_eq!(parsed["message"], "I find myself agreeing");
+        assert_eq!(
+            parsed["action"], "log",
+            "a log hit must be distinguishable from a block in the corpus"
+        );
+        assert_eq!(
+            parsed["override"], false,
+            "a log hit is not a consent-gated override"
+        );
+        assert!(
+            parsed["timestamp"].as_str().is_some_and(|t| !t.is_empty()),
+            "record must carry a non-empty timestamp"
+        );
+    }
+
+    #[test]
+    fn corpus_holds_every_tier_and_stays_partitionable() {
+        let dir = tempfile::TempDir::new().unwrap();
+        append_diary_record(
+            dir.path(),
+            &DiaryRecord::override_now("confidential", "blocked one"),
+        )
+        .unwrap();
+        append_diary_record(
+            dir.path(),
+            &DiaryRecord::log_now("I find myself", "logged one"),
+        )
+        .unwrap();
+        append_diary_record(
+            dir.path(),
+            &DiaryRecord::celebrate_now("shevirah", "celebrated one"),
+        )
+        .unwrap();
+
+        let contents = std::fs::read_to_string(dir.path().join(DIARY_FILE_NAME)).unwrap();
+        let actions: Vec<String> = contents
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .map(|v| v["action"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            actions,
+            vec!["block", "log", "celebrate"],
+            "one sink, every tier, each self-identifying"
+        );
+    }
+
+    #[test]
+    fn log_only_message_still_reaches_the_diary() {
+        let c = Contradictionary::new(test_entries());
+        // `log` sends with no react at all — the diary is its only trace.
+        let content = "I find myself with nothing else to flag";
+        let hits = c.check(content);
+        assert!(!c.has_block(&hits));
+        match c.evaluate_block(&hits, content, false) {
+            BlockOutcome::Recorded(records) => {
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0].action, Action::Log);
+                assert_eq!(records[0].pattern, "I find myself");
+                assert_eq!(records[0].message, content);
+                assert!(!records[0].overridden);
+            }
+            other => panic!("expected Recorded for a log-only message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn celebrate_only_message_still_reaches_the_diary() {
+        let c = Contradictionary::new(test_entries());
+        let content = "prejection is the word for it";
+        let hits = c.check(content);
+        assert!(!c.has_block(&hits));
+        match c.evaluate_block(&hits, content, false) {
+            BlockOutcome::Recorded(records) => {
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0].action, Action::Celebrate);
+                assert_eq!(records[0].pattern, "prejection");
+                assert!(!records[0].overridden);
+            }
+            other => panic!("expected Recorded for a celebrate-only message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_overridden_block_does_not_swallow_the_other_tiers() {
+        let c = Contradictionary::new(test_entries());
+        let content = "this confidential note: I find myself admiring prejection";
+        let hits = c.check(content);
+        match c.evaluate_block(&hits, content, true) {
+            BlockOutcome::Overridden(records) => {
+                let actions: Vec<Action> = records.iter().map(|r| r.action).collect();
+                assert_eq!(
+                    actions,
+                    vec![Action::Block, Action::Log, Action::Celebrate],
+                    "the override must not be the only line written"
+                );
+                assert_eq!(
+                    records.iter().filter(|r| r.overridden).count(),
+                    1,
+                    "only the block line is consent-gated"
+                );
+            }
+            other => panic!("expected Overridden with no_rly, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn no_rly_on_clean_message_is_clear_no_diary() {
         let c = Contradictionary::new(test_entries());
         let content = "the keystone component is well designed";
@@ -653,8 +881,18 @@ reason = "the practice that keeps us awake"
         let content = "honestly, I find myself admiring prejection";
         let hits = c.check(content);
         assert!(!c.has_block(&hits));
-        assert_eq!(c.evaluate_block(&hits, content, true), BlockOutcome::Clear);
-        assert_eq!(c.evaluate_block(&hits, content, false), BlockOutcome::Clear);
+
+        let actions = |no_rly: bool| match c.evaluate_block(&hits, content, no_rly) {
+            BlockOutcome::Recorded(records) => {
+                records.into_iter().map(|r| r.action).collect::<Vec<_>>()
+            }
+            other => panic!("expected Recorded for log/celebrate hits, got {other:?}"),
+        };
+        // The consent gate is the block tier's alone — it changes nothing here.
+        assert_eq!(actions(true), vec![Action::Log, Action::Celebrate]);
+        assert_eq!(actions(false), vec![Action::Log, Action::Celebrate]);
+        // warn is a send-time react only; it never reaches the diary.
+        assert!(hits.iter().any(|h| h.action == Action::Warn));
     }
 
     #[test]

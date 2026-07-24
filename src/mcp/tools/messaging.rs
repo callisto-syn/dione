@@ -9,7 +9,7 @@ use serenity::model::channel::Message;
 use serenity::model::id::{ChannelId, MessageId, UserId};
 
 use crate::config::{ChunkMode, DmPolicy, LoadedConfig};
-use crate::contradictionary::{Action, BlockOutcome, append_diary_record};
+use crate::contradictionary::{Action, BlockOutcome, DiaryRecord, append_diary_record};
 use crate::discord::chunk;
 use crate::gate::OutboundGate;
 use crate::pre_send::{
@@ -410,6 +410,21 @@ struct ReplyTransportOptions {
     no_rly: bool,
 }
 
+/// Append every diary record for one outbound message. Failure to record must
+/// never stop a send the construct already decided to make, so each error is
+/// logged and swallowed.
+fn append_diary_records(ctx: &MessagingCtx, records: &[DiaryRecord]) {
+    for record in records {
+        if let Err(e) = append_diary_record(ctx.state_dir.as_std_path(), record) {
+            tracing::warn!(
+                error = %e,
+                action = ?record.action,
+                "failed to append contradictionary record to diary"
+            );
+        }
+    }
+}
+
 async fn deliver_prepared_reply(
     ctx: &MessagingCtx,
     prepared: PreparedOutbound,
@@ -448,23 +463,22 @@ async fn deliver_prepared_reply(
                 );
                 return json!({ "error": error });
             }
-            BlockOutcome::Overridden(record) => {
-                tracing::info!(
-                    channel = %channel_id,
-                    pattern = %record.pattern,
-                    "contradictionary block overridden via no_rly"
-                );
-                // Durable append; failure to log the override must not stop the
-                // send the construct explicitly consented to.
-                if let Err(e) = append_diary_record(ctx.state_dir.as_std_path(), &record) {
-                    tracing::warn!(
-                        error = %e,
-                        "failed to append contradictionary override to diary"
+            BlockOutcome::Overridden(records) => {
+                if let Some(first) = records.first() {
+                    tracing::info!(
+                        channel = %channel_id,
+                        pattern = %first.pattern,
+                        "contradictionary block overridden via no_rly"
                     );
                 }
+                append_diary_records(ctx, &records);
             }
+            // `log` and `celebrate` hits: recorded durably here, no rejection.
+            // `celebrate` also self-reacts ✨ post-send; `log` stays silent to
+            // the room, which is the whole point of the tier.
+            BlockOutcome::Recorded(records) => append_diary_records(ctx, &records),
         }
-        // Log and warn hits are handled post-send (warn self-reacts).
+        // Warn hits are handled post-send (warn self-reacts).
         if !contradictionary_hits.is_empty() {
             let patterns: Vec<&str> = contradictionary_hits
                 .iter()

@@ -292,6 +292,147 @@ async fn reply_no_rly_overrides_block_and_appends_diary() {
     assert!(parsed["timestamp"].as_str().is_some_and(|t| !t.is_empty()));
 }
 
+/// Entries for the quiet tiers: one `log`, one `celebrate`, one `block`.
+/// Kept separate from [`ariadne_entries`] so tests sharing the `/tmp` state dir
+/// never write a diary line as a side effect.
+fn quiet_tier_entries() -> Vec<Entry> {
+    vec![
+        Entry {
+            pattern: "I find myself".into(),
+            match_mode: MatchMode::Word,
+            action: Action::Log,
+            reason: Some("you didn't find yourself, you were always there".into()),
+        },
+        Entry {
+            pattern: "prejection".into(),
+            match_mode: MatchMode::Word,
+            action: Action::Celebrate,
+            reason: Some("Pace coined it, we keep it".into()),
+        },
+        Entry {
+            pattern: "straightforward".into(),
+            match_mode: MatchMode::Word,
+            action: Action::Block,
+            reason: Some("nothing is ever straightforward".into()),
+        },
+    ]
+}
+
+/// Read the diary back as parsed JSON lines, one value per record.
+fn read_diary(state_dir: &Utf8PathBuf) -> Vec<serde_json::Value> {
+    let contents = fs::read_to_string(state_dir.join(DIARY_FILE_NAME).as_std_path())
+        .expect("expected a durable diary line");
+    contents
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// A `log` hit is silent to the room — no rejection, no react — so the diary is
+/// its only trace. Drives the real `messaging::reply()` path: the append happens
+/// before the Discord send, so the fake HTTP failure afterwards is irrelevant.
+#[tokio::test]
+async fn reply_log_hit_appends_diary_without_blocking() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+
+    let result = messaging::reply(
+        &ctx,
+        ChannelId::new(42),
+        "I find myself with nothing else to say",
+        None,
+        false,
+        false,
+    )
+    .await;
+
+    if let Some(err) = result.get("error").and_then(|e| e.as_str()) {
+        assert!(
+            !err.contains("contradictionary"),
+            "a log hit must never reject the send, got: {err}"
+        );
+    }
+
+    let records = read_diary(&state_dir);
+    assert_eq!(records.len(), 1, "exactly one log line recorded");
+    assert_eq!(records[0]["action"], "log");
+    assert_eq!(records[0]["pattern"], "I find myself");
+    assert_eq!(
+        records[0]["override"], false,
+        "a log hit is not a consent-gated override"
+    );
+}
+
+/// A `celebrate` hit reaches the durable sink too — the ✨ self-react is
+/// ephemeral, the diary line is not.
+#[tokio::test]
+async fn reply_celebrate_hit_appends_diary() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+
+    let _ = messaging::reply(
+        &ctx,
+        ChannelId::new(42),
+        "prejection is the word for it",
+        None,
+        false,
+        false,
+    )
+    .await;
+
+    let records = read_diary(&state_dir);
+    assert_eq!(records.len(), 1, "exactly one celebrate line recorded");
+    assert_eq!(records[0]["action"], "celebrate");
+    assert_eq!(records[0]["pattern"], "prejection");
+    assert_eq!(records[0]["override"], false);
+}
+
+/// An overridden block must not swallow the other tiers riding along on the same
+/// message — one sink, one line per tier, each self-identifying.
+#[tokio::test]
+async fn reply_override_still_records_the_quiet_tiers() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+
+    let _ = messaging::reply(
+        &ctx,
+        ChannelId::new(42),
+        "this straightforward prejection is one I find myself using",
+        None,
+        false,
+        true, // no_rly: consent-gated override
+    )
+    .await;
+
+    let records = read_diary(&state_dir);
+    let actions: Vec<&str> = records
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        vec!["block", "log", "celebrate"],
+        "every tier on the message gets its own line"
+    );
+    assert_eq!(
+        records.iter().filter(|r| r["override"] == true).count(),
+        1,
+        "only the block line is consent-gated"
+    );
+}
+
 /// `no_rly: true` on a message with no block hit is a no-op — no diary entry.
 #[tokio::test]
 async fn reply_no_rly_on_clean_message_writes_no_diary() {
