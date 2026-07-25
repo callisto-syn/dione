@@ -13,8 +13,10 @@
 
 pub use crate::tracing_channel::TraceLevelController;
 use crate::{
+    bell_rings::{BellEvaluator, render_bells},
     coalesce::{CoalesceResult, coalesce},
     codex::{CodexEventQueue, TransportMode},
+    config::BellMode,
     delivery_buffer::{BufferResult, DeliveryBuffer},
     discord::events::{MessageEvent, NotificationEvent},
     mcp::{
@@ -139,6 +141,7 @@ pub async fn run(
     let config = crate::config::load_config(&server.state_dir);
     let mut rate_limiter = RateLimiter::new(config.rate_limit_runtime().clone());
     let mut delivery_buffer = DeliveryBuffer::new();
+    let bell_evaluator = Arc::new(BellEvaluator::new());
 
     // Resolve timezone once at startup so `deliver_flushed` doesn't need to
     // load config just for the tz. Updated opportunistically when we already
@@ -189,7 +192,7 @@ pub async fn run(
 
                 // New event arrives from Discord.
                 event = rx.recv() => {
-                    let Some(event) = event else { break };
+                    let Some(mut event) = event else { break };
 
                     // Reload config from ArcSwap (cheap Arc pointer load).
                     let cfg = crate::config::load_config(&state_dir_notif);
@@ -233,6 +236,32 @@ pub async fn run(
                                     "rate limiter: message denied, dropping"
                                 );
                                 continue;
+                            }
+                        }
+                    }
+
+                    // Bell evaluation: in shadow mode, fire-and-forget off the
+                    // critical path. In live mode, await inline and inject
+                    // bells into the event before delivery.
+                    match cfg.bell_rings.mode {
+                        BellMode::Shadow => {
+                            let evaluator = Arc::clone(&bell_evaluator);
+                            let shadow_event = event.clone();
+                            let shadow_config = cfg.bell_rings.clone();
+                            tokio::spawn(async move {
+                                let _ = evaluator.evaluate(shadow_event, &shadow_config).await;
+                            });
+                        }
+                        BellMode::Live => {
+                            let (returned_event, bells, status) = bell_evaluator.evaluate(event, &cfg.bell_rings).await;
+                            event = returned_event;
+                            if let NotificationEvent::Message(ref mut msg) = event {
+                                if let Some(status) = status {
+                                    msg.bells_status = Some(status);
+                                }
+                                if !bells.is_empty() {
+                                    msg.bells = Some(render_bells(&bells));
+                                }
                             }
                         }
                     }
@@ -670,6 +699,7 @@ mod tests {
             user: "u".into(),
             user_id: UserId::new(1),
             content: "c".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -678,6 +708,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         })
     }
 

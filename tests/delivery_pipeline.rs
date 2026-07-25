@@ -35,6 +35,7 @@ fn msg_event_with_id(chat_id: u64, user_id: u64, msg_id: u64, content: &str) -> 
         user: format!("user-{user_id}"),
         user_id: UserId::new(user_id),
         content: content.to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -43,6 +44,8 @@ fn msg_event_with_id(chat_id: u64, user_id: u64, msg_id: u64, content: &str) -> 
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })
 }
 
@@ -695,6 +698,7 @@ fn notification_format_preserved_through_pipeline() {
         user: "alice".to_string(),
         user_id: UserId::new(100),
         content: "hello world".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-08T12:00:00Z").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -703,6 +707,8 @@ fn notification_format_preserved_through_pipeline() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
 
     let result = pipeline_step(event, &mut limiter, &mut buffer, 0, now);

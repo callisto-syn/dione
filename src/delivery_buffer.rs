@@ -160,6 +160,7 @@ mod tests {
             user: "alice".to_string(),
             user_id: UserId::new(100),
             content: "hello".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -168,6 +169,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         })
     }
 
@@ -269,6 +272,7 @@ mod tests {
             user: "carol".to_string(),
             user_id: UserId::new(300),
             content: "world".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -277,6 +281,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         buf.buffer_event(ch2_event, 500);
 
@@ -371,6 +377,7 @@ mod proptests {
                     user: "user".to_string(),
                     user_id: UserId::new(100),
                     content: format!("evt-{i}"),
+                    targeting: crate::discord::events::MessageTargeting::Ambient,
                     timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
                     attachments: vec![],
                     is_voice_message: false,
@@ -383,6 +390,8 @@ mod proptests {
                     reply_to_user_id: None,
                     reply_to_user: None,
                     reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
                 }))
                 .collect();
 
@@ -440,6 +449,7 @@ mod proptests {
                     user: "user".to_string(),
                     user_id: UserId::new(100),
                     content: format!("order-{i}"),
+                    targeting: crate::discord::events::MessageTargeting::Ambient,
                     timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
                     attachments: vec![],
                     is_voice_message: false,
@@ -448,6 +458,8 @@ mod proptests {
                     reply_to_user_id: None,
                     reply_to_user: None,
                     reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
                 });
                 let result = buf.buffer_event(event, delay_ms);
                 prop_assert!(matches!(result, BufferResult::Buffered));
@@ -484,6 +496,7 @@ mod proptests {
                     user: "user".to_string(),
                     user_id: UserId::new(100),
                     content: format!("evt-{i}"),
+                    targeting: crate::discord::events::MessageTargeting::Ambient,
                     timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
                     attachments: vec![],
                     is_voice_message: false,
@@ -496,6 +509,8 @@ mod proptests {
                     reply_to_user_id: None,
                     reply_to_user: None,
                     reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
                 }))
                 .collect();
 

@@ -731,6 +731,7 @@ fn test_notification_has_no_id_field() {
         user: "x".to_string(),
         user_id: UserId::new(3),
         content: "hi".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -739,6 +740,8 @@ fn test_notification_has_no_id_field() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     assert!(
@@ -755,6 +758,7 @@ fn test_notification_attachment_metadata_present() {
         user: "x".to_string(),
         user_id: UserId::new(3),
         content: "see file".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
         attachments: vec![AttachmentMeta {
             name: "photo.png".to_string(),
@@ -767,6 +771,8 @@ fn test_notification_attachment_metadata_present() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     let meta = &notif["params"]["meta"];
@@ -782,6 +788,7 @@ fn test_notification_voice_flag_in_meta() {
         user: "x".to_string(),
         user_id: UserId::new(3),
         content: String::new(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
         attachments: vec![],
         is_voice_message: true,
@@ -790,6 +797,8 @@ fn test_notification_voice_flag_in_meta() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     assert_eq!(notif["params"]["meta"]["is_voice_message"], true);
@@ -816,6 +825,7 @@ fn test_notification_message_snapshot() {
         user: "snapuser".to_string(),
         user_id: UserId::new(3000),
         content: "snapshot content".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -824,6 +834,8 @@ fn test_notification_message_snapshot() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     insta::assert_json_snapshot!(notif);
@@ -923,6 +935,7 @@ fn test_notification_message_in_thread_snapshot() {
         user: "threaduser".to_string(),
         user_id: UserId::new(3000),
         content: "reply in thread".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -931,6 +944,8 @@ fn test_notification_message_in_thread_snapshot() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     insta::assert_json_snapshot!(notif);
@@ -946,6 +961,7 @@ fn test_notification_message_reply_snapshot() {
         user: "replyuser".to_string(),
         user_id: UserId::new(3000),
         content: "replying to someone".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -954,6 +970,8 @@ fn test_notification_message_reply_snapshot() {
         reply_to_user_id: Some(UserId::new(4444)),
         reply_to_user: Some("parentuser".to_string()),
         reply_to_content_preview: Some("the original message".to_string()),
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     insta::assert_json_snapshot!(notif);
@@ -967,6 +985,7 @@ fn test_notification_message_reply_in_thread_snapshot() {
         user: "threaduser".to_string(),
         user_id: UserId::new(3000),
         content: "reply in thread".to_string(),
+        targeting: dione::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-01-01T00:00:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -975,6 +994,8 @@ fn test_notification_message_reply_in_thread_snapshot() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     });
     let notif = test_helpers::make_notification(event);
     insta::assert_json_snapshot!(notif);

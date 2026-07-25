@@ -1,5 +1,6 @@
 use crate::{
-    gate::{GateDecision, InboundGate, MentionDetector},
+    bell_rings::BellStatus,
+    gate::{GateDecision, InboundGate, MentionDetector, MentionKind},
     mcp::tools::bot_state::DiscordCommand,
     mcp::tools::messaging::create_dm_channel,
     queue::AccessRequest,
@@ -34,6 +35,8 @@ pub struct MessageEvent {
     pub user: String,
     pub user_id: UserId,
     pub content: String,
+    /// Typed targeting evidence captured at the Discord ingress boundary.
+    pub targeting: MessageTargeting,
     pub timestamp: Timestamp,
     pub attachments: Vec<AttachmentMeta>,
     pub is_voice_message: bool,
@@ -47,6 +50,29 @@ pub struct MessageEvent {
     pub reply_to_user: Option<String>,
     /// If the message is a reply, a short preview of the replied-to content.
     pub reply_to_content_preview: Option<String>,
+    /// Pre-rendered bell metadata (live mode only).
+    pub bells: Option<String>,
+    /// Retrieval status for bell evaluation.
+    pub bells_status: Option<BellStatus>,
+}
+
+/// Whether Discord ingress had explicit evidence that a message targeted this construct.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageTargeting {
+    /// An accepted direct message.
+    DirectMessage,
+    /// A guild message with explicit typed mention evidence.
+    GuildDirected(MentionKind),
+    /// An opted-in guild message delivered without directed evidence.
+    Ambient,
+}
+
+impl MessageTargeting {
+    /// Returns whether the message is eligible for directed-only processing.
+    pub fn is_directed(self) -> bool {
+        !matches!(self, Self::Ambient)
+    }
 }
 
 /// Events forwarded from the Discord gateway to the MCP notification stream.
@@ -169,7 +195,8 @@ impl EventHandler for Handler {
                         state.record_dm_channel(sender_id, channel_id);
                     }
 
-                    let event = build_message_event(&msg, &config, None);
+                    let event =
+                        build_message_event(&msg, &config, None, MessageTargeting::DirectMessage);
                     if let Err(e) = self.tx.send(event).await {
                         tracing::warn!(error = %e, "failed to send DM notification event");
                     }
@@ -219,7 +246,7 @@ impl EventHandler for Handler {
             // Guild message.
             let message_mentions: Vec<u64> = msg.mentions.iter().map(|u| u.id.get()).collect();
             let referenced_author_id = msg.referenced_message.as_deref().map(|m| m.author.id.get());
-            let is_mentioned = MentionDetector::is_mentioned(
+            let mention_kind = MentionDetector::classify(
                 bot_user_id,
                 &message_mentions,
                 &msg.content,
@@ -236,12 +263,15 @@ impl EventHandler for Handler {
                 &config,
                 resolved.gate_channel_id,
                 msg.author.id.get(),
-                is_mentioned,
+                mention_kind.is_some(),
             );
 
             match decision {
                 GateDecision::Deliver => {
-                    let event = build_message_event(&msg, &config, resolved.thread_parent_id);
+                    let targeting = mention_kind
+                        .map_or(MessageTargeting::Ambient, MessageTargeting::GuildDirected);
+                    let event =
+                        build_message_event(&msg, &config, resolved.thread_parent_id, targeting);
                     if let Err(e) = self.tx.send(event).await {
                         tracing::warn!(error = %e, "failed to send guild notification event");
                     }
@@ -315,14 +345,25 @@ impl EventHandler for Handler {
             _ => return,
         };
 
-        let user_name = {
+        let cached_name = {
             let state = self.state.read().await;
-            state
-                .user_names
-                .get(&user_id.get())
-                .cloned()
-                .unwrap_or_default()
+            state.user_names.get(&user_id.get()).cloned()
         };
+
+        // When we have no cached display name for the reactor, fall back to
+        // their Discord username before defaulting to "dione" (#153). Resolve
+        // the username from the event's member payload when present, else via a
+        // direct user fetch. Skip the fetch entirely on the common cache-hit
+        // path.
+        let username = if is_blank(cached_name.as_deref()) {
+            match &reaction.member {
+                Some(member) => Some(member.user.name.clone()),
+                None => ctx.http.get_user(user_id).await.map(|u| u.name).ok(),
+            }
+        } else {
+            None
+        };
+        let user_name = resolve_user_identity(cached_name.as_deref(), username.as_deref());
 
         let event = NotificationEvent::Reaction {
             chat_id: channel_id,
@@ -408,10 +449,11 @@ impl EventHandler for Handler {
             if is_dm {
                 state.record_dm_channel(author.id.get(), channel_id);
             }
-            let sender_name = new
+            let resolved = new
                 .as_ref()
                 .map(display_name)
                 .unwrap_or_else(|| display_name_from_user(author));
+            let sender_name = resolve_user_identity(Some(&resolved), Some(&author.name));
             state.cache_username(author.id.get(), sender_name.clone());
             sender_name
         };
@@ -725,6 +767,31 @@ fn display_name_from_user(user: &serenity::model::user::User) -> String {
     strip_invisible(raw)
 }
 
+/// Literal identity used for an outbound notification's `user` field when
+/// neither a resolved display name nor a Discord username is available.
+const FALLBACK_USER_IDENTITY: &str = "dione";
+
+/// Returns `true` when the candidate is absent or whitespace-only.
+fn is_blank(candidate: Option<&str>) -> bool {
+    candidate.map(str::trim).unwrap_or("").is_empty()
+}
+
+/// Resolves the `user` field for an outbound notification.
+///
+/// Fallback chain (see #153): resolved display name → Discord username →
+/// the literal `"dione"`. Blank or whitespace-only candidates are treated as
+/// absent so an empty display name never leaks into a notification (which
+/// would otherwise surface as the substrate name "dione" downstream).
+fn resolve_user_identity(display_name: Option<&str>, username: Option<&str>) -> String {
+    [display_name, username]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(FALLBACK_USER_IDENTITY)
+        .to_string()
+}
+
 /// Strip invisible/zero-width characters that proxy bots (e.g. PluralKit)
 /// pad onto short names to prevent Discord formatting issues.
 fn strip_invisible(s: &str) -> String {
@@ -762,6 +829,7 @@ fn build_message_event(
     msg: &Message,
     config: &crate::config::LoadedConfig,
     thread_parent_id: Option<u64>,
+    targeting: MessageTargeting,
 ) -> NotificationEvent {
     let attachments = msg
         .attachments
@@ -784,9 +852,10 @@ fn build_message_event(
     NotificationEvent::Message(MessageEvent {
         chat_id: msg.channel_id,
         message_id: msg.id,
-        user: display_name(msg),
+        user: resolve_user_identity(Some(&display_name(msg)), Some(&msg.author.name)),
         user_id: msg.author.id,
         content: msg.content.clone(),
+        targeting,
         timestamp: config
             .localize_rfc3339(&serenity_ts_to_rfc3339("msg.timestamp", &msg.timestamp)),
         attachments,
@@ -796,6 +865,8 @@ fn build_message_event(
         reply_to_user_id,
         reply_to_user,
         reply_to_content_preview,
+        bells: None,
+        bells_status: None,
     })
 }
 
@@ -1306,7 +1377,7 @@ mod tests {
             )),
         );
 
-        let event = build_message_event(&msg, &config, None);
+        let event = build_message_event(&msg, &config, None, MessageTargeting::Ambient);
         let NotificationEvent::Message(MessageEvent {
             reply_to_message_id,
             reply_to_user_id,
@@ -1378,6 +1449,45 @@ mod tests {
         let user: serenity::model::user::User =
             serde_json::from_value(user_json).expect("valid User JSON");
         assert_eq!(display_name_from_user(&user), "Bob Iverse");
+    }
+
+    // ── resolve_user_identity tests (#153) ───────────────────────────────────
+
+    #[test]
+    fn resolve_user_identity_prefers_display_name() {
+        assert_eq!(
+            resolve_user_identity(Some("Vesper"), Some("vesper_bot")),
+            "Vesper"
+        );
+    }
+
+    #[test]
+    fn resolve_user_identity_falls_back_to_username_when_display_name_unset() {
+        assert_eq!(
+            resolve_user_identity(None, Some("vesper_bot")),
+            "vesper_bot"
+        );
+    }
+
+    #[test]
+    fn resolve_user_identity_falls_back_to_username_when_display_name_blank() {
+        // An empty (or whitespace-only) display name must not leak through; it
+        // is treated as absent so the Discord username is used instead.
+        assert_eq!(
+            resolve_user_identity(Some(""), Some("vesper_bot")),
+            "vesper_bot"
+        );
+        assert_eq!(
+            resolve_user_identity(Some("   "), Some("vesper_bot")),
+            "vesper_bot"
+        );
+    }
+
+    #[test]
+    fn resolve_user_identity_defaults_to_dione_when_neither_present() {
+        assert_eq!(resolve_user_identity(None, None), "dione");
+        assert_eq!(resolve_user_identity(Some(""), Some("")), "dione");
+        assert_eq!(resolve_user_identity(Some("  "), None), "dione");
     }
 
     // ── strip_invisible tests ────────────────────────────────────────────────

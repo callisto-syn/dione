@@ -34,6 +34,9 @@ impl IntoNotification for NotificationEvent {
                 reply_to_user_id,
                 reply_to_user,
                 reply_to_content_preview,
+                bells,
+                bells_status,
+                ..
             }) => {
                 let mut meta = json!({
                     "chat_id": chat_id.get().to_string(),
@@ -71,6 +74,12 @@ impl IntoNotification for NotificationEvent {
                         })
                         .collect();
                     meta["attachments"] = json!(att_desc.join("; "));
+                }
+                if let Some(bells) = bells {
+                    meta["bells"] = json!(bells);
+                }
+                if let Some(status) = bells_status {
+                    meta["bells_status"] = json!(status.as_str());
                 }
                 json!({
                     "jsonrpc": "2.0",
@@ -221,6 +230,7 @@ impl IntoNotification for NotificationEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bell_rings::BellStatus;
     use crate::timestamp::Timestamp;
     use serenity::model::id::{ChannelId, MessageId, UserId};
 
@@ -292,6 +302,7 @@ mod tests {
             user: "bob".into(),
             user_id: UserId::new(300),
             content: "hello from channel".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -300,6 +311,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -314,6 +327,7 @@ mod tests {
             user: "bob".into(),
             user_id: UserId::new(300),
             content: "hello from thread".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -322,6 +336,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -338,6 +354,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "replying to you".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -346,6 +363,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -360,6 +379,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "not a reply".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -368,6 +388,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -382,6 +404,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "replying to you".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -390,6 +413,8 @@ mod tests {
             reply_to_user_id: Some(UserId::new(888)),
             reply_to_user: Some("bob".into()),
             reply_to_content_preview: Some("original message".into()),
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -406,6 +431,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "not a reply".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -414,6 +440,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -430,6 +458,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "reply without hydrated parent".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -438,6 +467,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];
@@ -448,6 +479,60 @@ mod tests {
     }
 
     #[test]
+    fn test_message_includes_bells_when_present() {
+        let event = NotificationEvent::Message(MessageEvent {
+            chat_id: ChannelId::new(100),
+            message_id: MessageId::new(200),
+            user: "alice".into(),
+            user_id: UserId::new(300),
+            content: "hello with bells".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
+            timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
+            attachments: vec![],
+            is_voice_message: false,
+            thread_parent_id: None,
+            reply_to_message_id: None,
+            reply_to_user_id: None,
+            reply_to_user: None,
+            reply_to_content_preview: None,
+            bells: Some("3s lain/person-pace;2b lain/feedback-no-platitudes".into()),
+            bells_status: Some(BellStatus::Ok),
+        });
+        let json = event.into_notification();
+        let meta = &json["params"]["meta"];
+        assert_eq!(
+            meta["bells"],
+            "3s lain/person-pace;2b lain/feedback-no-platitudes"
+        );
+        assert_eq!(meta["bells_status"], "ok");
+    }
+
+    #[test]
+    fn test_message_omits_bells_when_none() {
+        let event = NotificationEvent::Message(MessageEvent {
+            chat_id: ChannelId::new(100),
+            message_id: MessageId::new(200),
+            user: "alice".into(),
+            user_id: UserId::new(300),
+            content: "hello without bells".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
+            timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
+            attachments: vec![],
+            is_voice_message: false,
+            thread_parent_id: None,
+            reply_to_message_id: None,
+            reply_to_user_id: None,
+            reply_to_user: None,
+            reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
+        });
+        let json = event.into_notification();
+        let meta = &json["params"]["meta"];
+        assert!(meta.get("bells").is_none());
+    }
+
+    #[test]
     fn test_message_omits_preview_but_keeps_author() {
         let event = NotificationEvent::Message(MessageEvent {
             chat_id: ChannelId::new(100),
@@ -455,6 +540,7 @@ mod tests {
             user: "alice".into(),
             user_id: UserId::new(300),
             content: "reply to attachment-only parent".into(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-01-01T00:00:00Z").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -463,6 +549,8 @@ mod tests {
             reply_to_user_id: Some(UserId::new(888)),
             reply_to_user: Some("bob".into()),
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         });
         let json = event.into_notification();
         let meta = &json["params"]["meta"];

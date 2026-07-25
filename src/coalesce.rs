@@ -40,6 +40,7 @@ use std::fmt::Write;
 
 /// Result of attempting to coalesce a batch of flushed events.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum CoalesceResult {
     /// Only one event — return it as an individual notification (no batching).
     Single(NotificationEvent),
@@ -470,6 +471,7 @@ mod tests {
             user: user.to_string(),
             user_id: UserId::new(100),
             content: content.to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -478,6 +480,8 @@ mod tests {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         })
     }
 
@@ -687,6 +691,7 @@ mod tests {
                 user: "lina".to_string(),
                 user_id: UserId::new(10),
                 content: "hey everyone".to_string(),
+                targeting: crate::discord::events::MessageTargeting::Ambient,
                 timestamp: Timestamp::parse("2026-06-19T20:00:00+00:00").unwrap(),
                 attachments: vec![],
                 is_voice_message: false,
@@ -695,6 +700,8 @@ mod tests {
                 reply_to_user_id: None,
                 reply_to_user: None,
                 reply_to_content_preview: None,
+                bells: None,
+                bells_status: None,
             }),
             NotificationEvent::Reaction {
                 chat_id: ChannelId::new(555),

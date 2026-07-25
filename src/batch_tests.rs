@@ -10,6 +10,7 @@ fn msg(message_id: u64, user: &str, user_id: u64, content: &str) -> Notification
         user: user.to_string(),
         user_id: UserId::new(user_id),
         content: content.to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -18,6 +19,8 @@ fn msg(message_id: u64, user: &str, user_id: u64, content: &str) -> Notification
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })
 }
 
@@ -34,6 +37,7 @@ fn msg_with_reply(
         user: user.to_string(),
         user_id: UserId::new(user_id),
         content: content.to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -42,6 +46,8 @@ fn msg_with_reply(
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })
 }
 
@@ -66,6 +72,7 @@ fn msg_with_attachments(
         user: user.to_string(),
         user_id: UserId::new(user_id),
         content: content.to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments,
         is_voice_message: false,
@@ -74,6 +81,8 @@ fn msg_with_attachments(
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })
 }
 
@@ -194,6 +203,7 @@ fn timestamp_with_nonzero_seconds() {
         user: "alice".to_string(),
         user_id: UserId::new(42),
         content: "with seconds".to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:45+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -202,6 +212,8 @@ fn timestamp_with_nonzero_seconds() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })];
     let result = serialize_batch(&events, &ctx_basic()).expect("should serialize");
 
@@ -237,6 +249,7 @@ fn reply_and_attachments_both_present() {
         user: "dave".to_string(),
         user_id: UserId::new(55),
         content: "replying with files".to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments: vec![AttachmentMeta {
             name: "doc.pdf".to_string(),
@@ -249,6 +262,8 @@ fn reply_and_attachments_both_present() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })];
     let result = serialize_batch(&events, &ctx_basic()).expect("should serialize");
 
@@ -299,6 +314,7 @@ fn full_conversation_batch() {
             user: "lina".to_string(),
             user_id: UserId::new(10),
             content: "hey, check this out".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:00:00+00:00").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -307,6 +323,8 @@ fn full_conversation_batch() {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         }),
         NotificationEvent::Message(MessageEvent {
             chat_id: ChannelId::new(555),
@@ -314,6 +332,7 @@ fn full_conversation_batch() {
             user: "ros".to_string(),
             user_id: UserId::new(20),
             content: "oh nice!".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:01:30+00:00").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -322,6 +341,8 @@ fn full_conversation_batch() {
             reply_to_user_id: Some(UserId::new(10)),
             reply_to_user: Some("lina".to_string()),
             reply_to_content_preview: Some("hey, check this out".to_string()),
+            bells: None,
+            bells_status: None,
         }),
         NotificationEvent::Message(MessageEvent {
             chat_id: ChannelId::new(555),
@@ -329,6 +350,7 @@ fn full_conversation_batch() {
             user: "lina".to_string(),
             user_id: UserId::new(10),
             content: "here's the file".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:02:00+00:00").unwrap(),
             attachments: vec![AttachmentMeta {
                 name: "design.png".to_string(),
@@ -341,6 +363,8 @@ fn full_conversation_batch() {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         }),
     ];
 
@@ -385,6 +409,7 @@ fn multiline_message_content() {
         user: "alice".to_string(),
         user_id: UserId::new(42),
         content: "line one\nline two\nline three".to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -393,6 +418,8 @@ fn multiline_message_content() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })];
     let result = serialize_batch(&events, &ctx_basic()).expect("should serialize");
 
@@ -489,6 +516,7 @@ fn channel_mismatch_returns_error() {
         user: "alice".to_string(),
         user_id: UserId::new(42),
         content: "wrong channel".to_string(),
+        targeting: crate::discord::events::MessageTargeting::Ambient,
         timestamp: Timestamp::parse("2026-06-19T15:30:00+00:00").unwrap(),
         attachments: vec![],
         is_voice_message: false,
@@ -497,6 +525,8 @@ fn channel_mismatch_returns_error() {
         reply_to_user_id: None,
         reply_to_user: None,
         reply_to_content_preview: None,
+        bells: None,
+        bells_status: None,
     })];
     let result = serialize_batch(&events, &ctx_basic());
     assert!(result.is_err());
@@ -527,6 +557,7 @@ fn wire_format_snapshot() {
             user: "lina".to_string(),
             user_id: UserId::new(10),
             content: "hey, check this out".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:00:00+00:00").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -535,6 +566,8 @@ fn wire_format_snapshot() {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         }),
         NotificationEvent::Message(MessageEvent {
             chat_id: ChannelId::new(555),
@@ -542,6 +575,7 @@ fn wire_format_snapshot() {
             user: "ros".to_string(),
             user_id: UserId::new(20),
             content: "oh nice!".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:01:30+00:00").unwrap(),
             attachments: vec![],
             is_voice_message: false,
@@ -550,6 +584,8 @@ fn wire_format_snapshot() {
             reply_to_user_id: Some(UserId::new(10)),
             reply_to_user: Some("lina".to_string()),
             reply_to_content_preview: Some("hey, check this out".to_string()),
+            bells: None,
+            bells_status: None,
         }),
         NotificationEvent::Message(MessageEvent {
             chat_id: ChannelId::new(555),
@@ -557,6 +593,7 @@ fn wire_format_snapshot() {
             user: "lina".to_string(),
             user_id: UserId::new(10),
             content: "here's the file".to_string(),
+            targeting: crate::discord::events::MessageTargeting::Ambient,
             timestamp: Timestamp::parse("2026-06-19T20:02:00+00:00").unwrap(),
             attachments: vec![AttachmentMeta {
                 name: "design.png".to_string(),
@@ -569,6 +606,8 @@ fn wire_format_snapshot() {
             reply_to_user_id: None,
             reply_to_user: None,
             reply_to_content_preview: None,
+            bells: None,
+            bells_status: None,
         }),
     ];
 

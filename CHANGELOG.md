@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-07-21
+
+### Changed
+- **Bells modernization.** Typed `Bell` struct with `loudness` (f64) and
+  `timbre` (String) fields, replacing unstructured bell data. `bells_status`
+  tightened from `Option<String>` to `Option<BellStatus>` with proper enum
+  type (including `PartialTimeout` variant). Wire field renamed from `mem_hits`
+  to `bells`. Bells sorted by loudness descending. Lexical bells included
+  in output. (#211)
+
+## [0.22.0] - 2026-07-18
+
+### Added
+- **Inbound bell shadow evaluation** (`bell_rings`) — shadow-mode memory recall
+  prefetch on inbound messages carrying typed directed-delivery evidence. Calls
+  a single configured memory-mcp provider/scope, computes typed bells (semantic
+  distance, loudness, provenance preserved for later rendering and feedback
+  slices), and emits low-cardinality telemetry. Hard 300 ms deadline with
+  fail-open on timeout, provider error, or malformed response — the delivered
+  event is never rewritten. Disabled by default (`enabled = false`); provider
+  scope must be explicit (`all` is rejected). (#200)
+
 ## [0.21.0] - 2026-07-14
 
 ### Added
@@ -55,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `match_mode = "substring"` preserves original Aho-Corasick behavior for
   chom-chom game entries and stem-matching.
 
+### Fixed
+- Reaction and message notifications no longer emit an empty `user` field when
+  no cached display name is available. Identity resolution now follows a full
+  fallback chain — resolved display name → Discord username → the literal
+  `"dione"` — so a reactor's username is used instead of surfacing the substrate
+  name downstream (#153).
+
 ## [0.18.0] - 2026-07-05
 
 ### Added
@@ -67,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   sink so override history survives process restarts and context clears —
   unlike stderr, which the harness captures but does not persist. warn/log/
   celebrate are unaffected, and `no_rly` on a non-blocked message is a no-op.
+
 ## [0.17.0] - 2026-07-04
 
 ### Added
