@@ -433,6 +433,132 @@ async fn reply_override_still_records_the_quiet_tiers() {
     );
 }
 
+/// The case the diary was blind to: the gate fires, the construct complies. The
+/// send is still rejected — that contract is unchanged — but the evaluation now
+/// leaves a durable line, `action: "block"` with `override: false`.
+#[tokio::test]
+async fn reply_held_block_appends_diary_and_still_rejects() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+
+    let result = messaging::reply(
+        &ctx,
+        ChannelId::new(42),
+        "this is a straightforward implementation",
+        None,
+        false,
+        false, // no override — the construct will rewrite
+    )
+    .await;
+
+    // Unchanged: the hold is still returned in-band to the caller.
+    let error_msg = result["error"]
+        .as_str()
+        .expect("a held block must still reject the send");
+    assert!(
+        error_msg.contains("straightforward"),
+        "error must still name the blocked pattern: {error_msg}"
+    );
+
+    // New: the hold is no longer invisible.
+    let records = read_diary(&state_dir);
+    assert_eq!(records.len(), 1, "exactly one held-block line recorded");
+    assert_eq!(records[0]["action"], "block");
+    assert_eq!(
+        records[0]["override"], false,
+        "the gate held — this is not a crossing"
+    );
+    assert_eq!(records[0]["pattern"], "straightforward");
+    assert!(
+        records[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("straightforward"),
+        "the diary must record the text that was held back"
+    );
+}
+
+/// A rejected message never reaches the room, so the tiers that record *sent*
+/// text stay out of it. Only the hold is a fact here.
+#[tokio::test]
+async fn reply_held_block_does_not_record_the_unsent_quiet_tiers() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+
+    // Same text as the override test — all three tiers hit it.
+    let _ = messaging::reply(
+        &ctx,
+        ChannelId::new(42),
+        "this straightforward prejection is one I find myself using",
+        None,
+        false,
+        false,
+    )
+    .await;
+
+    let records = read_diary(&state_dir);
+    let actions: Vec<&str> = records
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        vec!["block"],
+        "nothing was sent, so only the hold is recorded"
+    );
+}
+
+/// The invariant, end to end: if the gate evaluates, the evaluation is
+/// recorded. The same text held once and crossed once lands two lines in one
+/// file, separable by a single filter:
+///
+/// ```text
+/// jq -c 'select(.action == "block")'                        # every evaluation
+/// jq -c 'select(.action == "block" and .override == false)' # the gate working
+/// ```
+#[tokio::test]
+async fn reply_held_and_crossed_blocks_split_by_override_in_one_file() {
+    let dir = TempDir::new().unwrap();
+    let state_dir = Utf8PathBuf::try_from(dir.path().to_path_buf()).unwrap();
+    let ctx = test_ctx_with_state_dir(
+        config_with_contradictionary(quiet_tier_entries()),
+        state_dir.clone(),
+    );
+    let text = "this is a straightforward implementation";
+
+    // First attempt: held.
+    let _ = messaging::reply(&ctx, ChannelId::new(42), text, None, false, false).await;
+    // Second attempt: the construct insists.
+    let _ = messaging::reply(&ctx, ChannelId::new(42), text, None, false, true).await;
+
+    let records = read_diary(&state_dir);
+    let evaluated: Vec<&serde_json::Value> =
+        records.iter().filter(|r| r["action"] == "block").collect();
+    assert_eq!(
+        evaluated.len(),
+        2,
+        "both the hold and the crossing are block-tier evaluations"
+    );
+
+    let overrides: Vec<bool> = evaluated
+        .iter()
+        .map(|r| r["override"].as_bool().unwrap())
+        .collect();
+    assert_eq!(
+        overrides,
+        vec![false, true],
+        "held then crossed, distinguishable by `override` alone"
+    );
+}
+
 /// `no_rly: true` on a message with no block hit is a no-op — no diary entry.
 #[tokio::test]
 async fn reply_no_rly_on_clean_message_writes_no_diary() {

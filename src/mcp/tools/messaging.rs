@@ -453,14 +453,20 @@ async fn deliver_prepared_reply(
     if let Some(ref contradictionary) = ctx.config.contradictionary {
         // A block hit either rejects the send outright, or — when the construct
         // resends the same message with `no_rly: true` — is overridden via the
-        // consent gate and recorded in the durable diary.
+        // consent gate. Either way it is recorded in the durable diary: if the
+        // gate evaluates, the evaluation is recorded.
         match contradictionary.evaluate_block(&contradictionary_hits, &content, options.no_rly) {
             BlockOutcome::Clear => {}
-            BlockOutcome::Rejected(error) => {
+            // The gate held and the construct will rewrite. Record it before
+            // returning — a diary that only ever sees the crossings makes the
+            // gate working invisible, and the compliance rate unmeasurable
+            // without joining transcripts back against it.
+            BlockOutcome::Rejected { error, records } => {
                 tracing::info!(
                     channel = %channel_id,
                     "contradictionary blocked outbound message"
                 );
+                append_diary_records(ctx, &records);
                 return json!({ "error": error });
             }
             BlockOutcome::Overridden(records) => {
